@@ -13,5 +13,6 @@ export function createHttpError (status, message, extra = {}) {
   err.expose = true
   if (extra.code) err.code = extra.code
   if (extra.hint) err.hint = extra.hint
+  if (extra.upstreamMessage) err.upstreamMessage = extra.upstreamMessage
   return err
 }

@@ -18,6 +18,7 @@ export default function errorMiddleware () {
       }
       if (err.code) ctx.body.code = err.code
       if (err.hint) ctx.body.hint = err.hint
+      if (err.upstreamMessage) ctx.body.upstreamMessage = err.upstreamMessage
 
       if (status >= 500 && !err.expose) {
         console.error('Unhandled error: ', err)

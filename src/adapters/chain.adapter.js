@@ -42,18 +42,59 @@ function extractTxid (data) {
   return null
 }
 
+const ERROR_MESSAGE_KEYS = ['error', 'message', 'msg', 'reason', 'detail', 'description']
+const MAX_UPSTREAM_MESSAGE_LENGTH = 500
+
+// Extract a human-readable rejection reason from an upstream payload. Upstream
+// shapes vary (psf-bch-api and Fulcrum wrappers), so probe common fields and
+// nested objects defensively. Never includes request config or headers.
+function extractUpstreamMessage (data, depth = 0) {
+  if (depth > 3) return null
+
+  if (typeof data === 'string') {
+    const trimmed = data.trim()
+    if (!trimmed) return null
+    // Some upstreams return a JSON-encoded error body as a string.
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        const nested = extractUpstreamMessage(parsed, depth + 1)
+        if (nested) return nested
+      } catch (_) {
+        // Not JSON; fall through and use the raw string.
+      }
+    }
+    return trimmed.slice(0, MAX_UPSTREAM_MESSAGE_LENGTH)
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+
+  for (const key of ERROR_MESSAGE_KEYS) {
+    const value = data[key]
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim().slice(0, MAX_UPSTREAM_MESSAGE_LENGTH)
+    }
+    if (value && typeof value === 'object') {
+      const nested = extractUpstreamMessage(value, depth + 1)
+      if (nested) return nested
+    }
+  }
+
+  if (data.data && typeof data.data === 'object') {
+    return extractUpstreamMessage(data.data, depth + 1)
+  }
+
+  return null
+}
+
 function extractErrorMessage (err) {
   const response = err && err.response
   if (!response) return err && err.message ? err.message : 'unknown error'
 
-  const data = response.data
-  if (data && typeof data === 'object') {
-    const msg = data.error || data.message || data.msg
-    if (typeof msg === 'string' && msg.trim()) return msg.trim()
-  }
-  if (typeof data === 'string' && data.trim()) return data.trim()
+  const upstream = extractUpstreamMessage(response.data)
+  if (upstream) return upstream
   if (err && err.message) return err.message
-  return `HTTP ${response.status}`
+  return `HTTP ${response?.status}`
 }
 
 export default class ChainAdapter {
@@ -86,7 +127,15 @@ export default class ChainAdapter {
       const data = res ? res.data : undefined
 
       if (data && typeof data === 'object' && data.success === false) {
-        throw createHttpError(400, extractErrorMessage({ response: { data } }))
+        const upstreamMessage = extractUpstreamMessage(data)
+        const detail = upstreamMessage || extractErrorMessage({ response: { data } })
+        const extra = { code: 'UPSTREAM_ERROR' }
+        if (upstreamMessage) extra.upstreamMessage = upstreamMessage
+        throw createHttpError(
+          400,
+          `BCH REST API transaction broadcast failed: ${detail}`,
+          extra
+        )
       }
 
       const txid = extractTxid(data)
@@ -107,11 +156,20 @@ export default class ChainAdapter {
     const response = err && err.response
     if (response) {
       const status = response.status >= 400 && response.status < 500 ? response.status : 502
-      return createHttpError(status, `BCH REST API ${action} failed: ${extractErrorMessage(err)}`)
+      const upstreamMessage = extractUpstreamMessage(response.data)
+      const detail = upstreamMessage || extractErrorMessage(err)
+      const extra = { code: 'UPSTREAM_ERROR' }
+      if (upstreamMessage) extra.upstreamMessage = upstreamMessage
+      return createHttpError(
+        status,
+        `BCH REST API ${action} failed: ${detail}`,
+        extra
+      )
     }
     return createHttpError(
       502,
-      `BCH REST API ${action} failed: ${err && err.message ? err.message : 'unknown error'}`
+      `BCH REST API ${action} failed: ${err && err.message ? err.message : 'unknown error'}`,
+      { code: 'UPSTREAM_ERROR' }
     )
   }
 }

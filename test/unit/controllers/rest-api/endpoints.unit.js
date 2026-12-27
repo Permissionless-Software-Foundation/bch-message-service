@@ -380,6 +380,26 @@ describe('#REST-endpoints', () => {
       assert.include(res.body.error, 'TX decode failed')
     })
 
+    it('should serialize code and upstreamMessage for upstream broadcast rejection', async () => {
+      const err = new Error('BCH REST API transaction broadcast failed: transaction already in block chain')
+      err.status = 400
+      err.code = 'UPSTREAM_ERROR'
+      err.upstreamMessage = 'transaction already in block chain'
+      chainMock.broadcastTx.rejects(err)
+
+      const res = await host()
+        .post('/chain/broadcast')
+        .send({ hex: 'deadbeef' })
+
+      assert.equal(res.status, 400)
+      assert.deepEqual(res.body, {
+        success: false,
+        error: 'BCH REST API transaction broadcast failed: transaction already in block chain',
+        code: 'UPSTREAM_ERROR',
+        upstreamMessage: 'transaction already in block chain'
+      })
+    })
+
     it('should return 502 when the chain adapter returns no txid', async () => {
       chainMock.broadcastTx.resolves(undefined)
 

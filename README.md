@@ -75,7 +75,7 @@ See `.env.example` for a copyable template. **Never commit secrets or a real
 All endpoints return JSON. Errors use a consistent shape:
 
 ```json
-{ "success": false, "error": "<message>", "code": "<optional-code>", "hint": "<optional-hint>" }
+{ "success": false, "error": "<message>", "code": "<optional-code>", "hint": "<optional-hint>", "upstreamMessage": "<optional-upstream-reason>" }
 ```
 
 ### `GET /` — health
@@ -222,7 +222,7 @@ Broadcasts raw transaction hex that the client has already signed locally.
 | Status | Body | Meaning |
 |---|---|---|
 | 200 | `{ "txid": "<transaction id>" }` | Broadcast accepted. |
-| 400 | error JSON | Malformed hex, or upstream rejected the transaction (4xx). |
+| 400 | error JSON with `code: "UPSTREAM_ERROR"` and upstream reject reason in `upstreamMessage` | Malformed hex, or upstream rejected the transaction (4xx). |
 | 429 | error JSON | Per-IP POST limit exceeded. |
 | 502 | error JSON | Upstream 5xx/transport failure or missing txid. |
 
