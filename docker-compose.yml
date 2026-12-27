@@ -1,0 +1,32 @@
+# Start the service with: docker compose up -d
+#
+# NOSTR_RELAY_WS is required for the /nostr/* endpoints. Set it in the shell
+# or in a local .env file (copied from .env.example) before starting compose.
+
+version: '3.9'
+
+services:
+  bch-message-service:
+    build: .
+    container_name: bch-message-service
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '10m'
+        max-file: '10'
+    mem_limit: 512mb
+    ports:
+      # <host port>:<container port>
+      - '5010:5010'
+    environment:
+      - PORT=${PORT:-5010}
+      - BCH_REST_URL=${BCH_REST_URL:-https://bch.fullstack.cash}
+      - NOSTR_RELAY_WS=${NOSTR_RELAY_WS:-}
+      - NOSTR_TIMEOUT_MS=${NOSTR_TIMEOUT_MS:-15000}
+      - CHAIN_TIMEOUT_MS=${CHAIN_TIMEOUT_MS:-20000}
+      - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-60000}
+      - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-30}
+      - SVC_ENV=prod
+    volumes:
+      - ./start-production.sh:/home/safeuser/bch-message-service/start-production.sh:ro
+    restart: always

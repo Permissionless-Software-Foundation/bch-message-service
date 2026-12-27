@@ -1,0 +1,12 @@
+{
+  "extends": "standard",
+  "env": {
+    "node": true,
+    "mocha": true,
+    "es2022": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2022,
+    "sourceType": "module"
+  }
+}
