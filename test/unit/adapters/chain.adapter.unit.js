@@ -204,6 +204,90 @@ describe('#ChainAdapter', () => {
       assert.include(caught.message, 'TX decode failed')
     })
 
+    it('should surface upstream response.data.error on a 400 rejection', async () => {
+      const err = new Error('Request failed with status code 400')
+      err.response = {
+        status: 400,
+        data: { success: false, error: 'transaction already in block chain' }
+      }
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'transaction already in block chain')
+      assert.include(caught.message, 'transaction already in block chain')
+    })
+
+    it('should surface upstream response.data.message on a 400 rejection', async () => {
+      const err = new Error('Request failed with status code 400')
+      err.response = {
+        status: 400,
+        data: { message: 'bad-txns-vin-empty' }
+      }
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'bad-txns-vin-empty')
+      assert.include(caught.message, 'bad-txns-vin-empty')
+    })
+
+    it('should preserve the generic fallback when the response has no data', async () => {
+      const err = new Error('Request failed with status code 400')
+      err.response = { status: 400 }
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.isUndefined(caught.upstreamMessage)
+      assert.include(caught.message, 'BCH REST API transaction broadcast failed')
+      assert.include(caught.message, 'Request failed with status code 400')
+    })
+
+    it('should extract nested upstream error objects defensively', async () => {
+      const err = new Error('Request failed with status code 400')
+      err.response = {
+        status: 400,
+        data: { success: false, error: { message: 'txn-already-known' } }
+      }
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.upstreamMessage, 'txn-already-known')
+    })
+
     it('should map upstream 5xx/network failures to 502', async () => {
       const err = new Error('Request failed with status code 503')
       err.response = { status: 503, data: { message: 'temporarily unavailable' } }
