@@ -90,7 +90,10 @@ export default class NostrAdapter {
       )
       return true
     } catch (err) {
-      if (err.status) throw err
+      // Only re-throw errors already decorated with an HTTP status here. Axios
+      // 1.x errors carry `.status` themselves; those must still map to the 502
+      // relay failure fallback below.
+      if (!err.isAxiosError && err.status) throw err
       throw createHttpError(502, `Nostr relay publish failed: ${err.message}`)
     } finally {
       await this._closeQuietly(relay)
@@ -120,7 +123,9 @@ export default class NostrAdapter {
     try {
       return await this._subscribeOnce(relay, filter)
     } catch (err) {
-      if (err.status) throw err
+      // See publishEvent: axios errors carry `.status` and must fall through to
+      // the 502 relay query failure fallback rather than propagating raw.
+      if (!err.isAxiosError && err.status) throw err
       throw createHttpError(502, `Nostr relay query failed: ${err.message}`)
     } finally {
       await this._closeQuietly(relay)

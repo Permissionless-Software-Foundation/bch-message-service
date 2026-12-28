@@ -4,9 +4,23 @@
 
 import { assert } from 'chai'
 import sinon from 'sinon'
+import axiosLib from 'axios'
 
 import ChainAdapter from '../../../src/adapters/chain.adapter.js'
 import { makeConfig, TEST_ADDRESS, TEST_TXID } from '../helpers.js'
+
+// Build a realistic axios 1.x AxiosError: it carries `.status` itself, which
+// used to make the broadcast catch guard re-throw the raw error before
+// _normalizeError could extract the upstream rejection reason.
+function makeAxiosError (status, data, message = `Request failed with status code ${status}`) {
+  return new axiosLib.AxiosError(
+    message,
+    status === 400 ? 'ERR_BAD_REQUEST' : 'ERR_BAD_RESPONSE',
+    { url: 'https://bch.example.com/v6/fulcrum/tx/broadcast' },
+    {},
+    { status, data, statusText: '', headers: {}, config: {} }
+  )
+}
 
 describe('#ChainAdapter', () => {
   let adapter, axiosMock
@@ -224,6 +238,103 @@ describe('#ChainAdapter', () => {
       assert.equal(caught.code, 'UPSTREAM_ERROR')
       assert.equal(caught.upstreamMessage, 'transaction already in block chain')
       assert.include(caught.message, 'transaction already in block chain')
+    })
+
+    it('should normalize a production-shape AxiosError (with .status/.isAxiosError) on a 400 rejection', async () => {
+      // Regression: axios 1.x AxiosError has err.status=400 and
+      // err.code='ERR_BAD_REQUEST'. Previously the catch guard re-threw it raw,
+      // so no UPSTREAM_ERROR/upstreamMessage decoration ever happened.
+      const err = makeAxiosError(400, {
+        success: false,
+        error: 'transaction already in block chain'
+      })
+      assert.equal(err.isAxiosError, true)
+      assert.equal(err.status, 400)
+      assert.equal(err.code, 'ERR_BAD_REQUEST')
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'transaction already in block chain')
+      assert.equal(
+        caught.message,
+        'BCH REST API transaction broadcast failed: transaction already in block chain'
+      )
+    })
+
+    it('should normalize a production-shape AxiosError when upstream body is a stringified JSON rejection', async () => {
+      const err = makeAxiosError(400, JSON.stringify({ error: 'bad-txns-inputs-missingorspent' }))
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'bad-txns-inputs-missingorspent')
+    })
+
+    it('should normalize a production-shape AxiosError 5xx to 502', async () => {
+      const err = makeAxiosError(503, { message: 'temporarily unavailable' })
+      axiosMock.post.rejects(err)
+
+      let caught
+      try {
+        await adapter.broadcastTx('deadbeef')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 502)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'temporarily unavailable')
+    })
+
+    it('should re-throw decorated non-axios errors unchanged (success:false path)', async () => {
+      axiosMock.post.resolves({ data: { success: false, error: 'TX decode failed' } })
+
+      let caught
+      try {
+        await adapter.broadcastTx('0100abcd')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 400)
+      assert.equal(caught.code, 'UPSTREAM_ERROR')
+      assert.equal(caught.upstreamMessage, 'TX decode failed')
+      assert.equal(caught.message, 'BCH REST API transaction broadcast failed: TX decode failed')
+      assert.isUndefined(caught.isAxiosError)
+    })
+
+    it('should re-throw decorated non-axios errors unchanged (missing txid path)', async () => {
+      axiosMock.post.resolves({ data: { success: true } })
+
+      let caught
+      try {
+        await adapter.broadcastTx('0100abcd')
+      } catch (e) {
+        caught = e
+      }
+
+      assert.isDefined(caught)
+      assert.equal(caught.status, 502)
+      assert.equal(caught.message, 'Chain API broadcast response did not include a txid.')
     })
 
     it('should surface upstream response.data.message on a 400 rejection', async () => {
