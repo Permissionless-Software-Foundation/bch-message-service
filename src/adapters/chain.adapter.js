@@ -144,7 +144,11 @@ export default class ChainAdapter {
       }
       return txid
     } catch (err) {
-      if (err.status) throw err
+      // Axios 1.x errors carry their own `.status` (e.g. 400 on upstream
+      // rejection). Only re-throw non-axios errors that were already decorated
+      // with an HTTP status here; raw axios errors must be normalized so the
+      // upstream reject reason in err.response.data is extracted.
+      if (!err.isAxiosError && err.status) throw err
       throw this._normalizeError(err, 'transaction broadcast')
     }
   }

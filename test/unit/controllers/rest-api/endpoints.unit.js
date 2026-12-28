@@ -6,8 +6,10 @@
 import { assert } from 'chai'
 import sinon from 'sinon'
 import request from 'supertest'
+import axiosLib from 'axios'
 
 import { createApp } from '../../../../src/app.js'
+import ChainAdapter from '../../../../src/adapters/chain.adapter.js'
 import {
   makeConfig,
   makeEvent,
@@ -388,6 +390,45 @@ describe('#REST-endpoints', () => {
       chainMock.broadcastTx.rejects(err)
 
       const res = await host()
+        .post('/chain/broadcast')
+        .send({ hex: 'deadbeef' })
+
+      assert.equal(res.status, 400)
+      assert.deepEqual(res.body, {
+        success: false,
+        error: 'BCH REST API transaction broadcast failed: transaction already in block chain',
+        code: 'UPSTREAM_ERROR',
+        upstreamMessage: 'transaction already in block chain'
+      })
+    })
+
+    it('should decorate a real production-shape AxiosError from upstream into 400 UPSTREAM_ERROR', async () => {
+      // End-to-end regression through the real ChainAdapter: axios 1.x throws
+      // an AxiosError with .status=400, .code='ERR_BAD_REQUEST', and
+      // .response.data carrying the upstream rejection reason.
+      const axiosMock = {
+        get: sinon.stub(),
+        post: sinon.stub().rejects(new axiosLib.AxiosError(
+          'Request failed with status code 400',
+          'ERR_BAD_REQUEST',
+          { url: 'https://bch.fullstack.cash/v6/fulcrum/tx/broadcast' },
+          {},
+          {
+            status: 400,
+            data: { success: false, error: 'transaction already in block chain' },
+            statusText: '',
+            headers: {},
+            config: {}
+          }
+        ))
+      }
+      const chainAdapter = new ChainAdapter({ config, axios: axiosMock })
+      const axiosApp = createApp({
+        config,
+        adapters: { nostr: nostrMock, chain: chainAdapter }
+      })
+
+      const res = await request(axiosApp.callback())
         .post('/chain/broadcast')
         .send({ hex: 'deadbeef' })
 

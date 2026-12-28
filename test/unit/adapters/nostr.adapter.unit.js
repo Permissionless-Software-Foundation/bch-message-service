@@ -4,9 +4,21 @@
 
 import { assert } from 'chai'
 import sinon from 'sinon'
+import axiosLib from 'axios'
 
 import NostrAdapter from '../../../src/adapters/nostr.adapter.js'
+import { createHttpError } from '../../../src/lib/errors.js'
 import { makeConfig, makeEvent, TEST_PUBKEY, TEST_EVENT_ID } from '../helpers.js'
+
+function makeAxiosError (status, data, message = `Request failed with status code ${status}`) {
+  return new axiosLib.AxiosError(
+    message,
+    'ERR_BAD_REQUEST',
+    { url: 'https://bch.example.com' },
+    {},
+    { status, data, statusText: '', headers: {}, config: {} }
+  )
+}
 
 describe('#NostrAdapter', () => {
   let adapter, relayInstance, RelayMock, subCloseStub
@@ -93,6 +105,44 @@ describe('#NostrAdapter', () => {
       assert.isDefined(err)
       assert.equal(err.status, 502)
       assert.include(err.message, 'Nostr relay publish failed: blocked: spam')
+      assert.equal(relayInstance.close.calledOnce, true)
+    })
+
+    it('should still fall back to 502 for an axios error carrying .status/.isAxiosError', async () => {
+      const axiosErr = makeAxiosError(400, { error: 'rejected' })
+      assert.equal(axiosErr.isAxiosError, true)
+      assert.equal(axiosErr.status, 400)
+      relayInstance.publish.rejects(axiosErr)
+
+      let err
+      try {
+        await adapter.publishEvent(makeEvent())
+      } catch (e) {
+        err = e
+      }
+
+      assert.isDefined(err)
+      assert.equal(err.status, 502)
+      assert.equal(err.code, undefined)
+      assert.include(err.message, 'Nostr relay publish failed')
+      assert.equal(relayInstance.close.calledOnce, true)
+    })
+
+    it('should re-throw decorated HTTP errors unchanged when relay publish rejects', async () => {
+      const decorated = createHttpError(409, 'duplicate event', { code: 'DUPLICATE_EVENT' })
+      relayInstance.publish.rejects(decorated)
+
+      let err
+      try {
+        await adapter.publishEvent(makeEvent())
+      } catch (e) {
+        err = e
+      }
+
+      assert.strictEqual(err, decorated)
+      assert.equal(err.status, 409)
+      assert.equal(err.code, 'DUPLICATE_EVENT')
+      assert.equal(err.message, 'duplicate event')
       assert.equal(relayInstance.close.calledOnce, true)
     })
 
@@ -236,6 +286,40 @@ describe('#NostrAdapter', () => {
       assert.isDefined(err)
       assert.equal(err.status, 502)
       assert.include(err.message, 'Nostr relay query failed: bad filter')
+      assert.equal(relayInstance.close.calledOnce, true)
+    })
+
+    it('should still fall back to 502 for an axios error carrying .status/.isAxiosError', async () => {
+      const axiosErr = makeAxiosError(400, { error: 'bad filter' })
+      relayInstance.subscribe.throws(axiosErr)
+
+      let err
+      try {
+        await adapter.listEvents({ pubkey: TEST_PUBKEY })
+      } catch (e) {
+        err = e
+      }
+
+      assert.isDefined(err)
+      assert.equal(err.status, 502)
+      assert.include(err.message, 'Nostr relay query failed')
+      assert.equal(relayInstance.close.calledOnce, true)
+    })
+
+    it('should re-throw decorated HTTP errors unchanged on query failure', async () => {
+      const decorated = createHttpError(503, 'relay unavailable', { code: 'RELAY_DOWN' })
+      relayInstance.subscribe.throws(decorated)
+
+      let err
+      try {
+        await adapter.listEvents({ pubkey: TEST_PUBKEY })
+      } catch (e) {
+        err = e
+      }
+
+      assert.strictEqual(err, decorated)
+      assert.equal(err.status, 503)
+      assert.equal(err.code, 'RELAY_DOWN')
       assert.equal(relayInstance.close.calledOnce, true)
     })
   })
